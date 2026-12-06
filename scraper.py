@@ -31,27 +31,37 @@ def fetch_tiszadorogma_data():
         
         target_data = []
         tiszapalkonya_data = []
-        
+        kiskore_also_data = []
+
         for row in rows:
             # Kinyerjük a sorban lévő cellákat ('td' vagy 'th')
             cells = row.find_all(['td', 'th'])
             row_data = [cell.get_text(strip=True) for cell in cells]
-            
+
             if row_data:
-                # Kikeressük Tiszadorogma és Tiszapalkonya sorát is
+                # Kikeressük Tiszadorogma, Tiszapalkonya és a tiszai Kisköre alsó sorát
                 if any("Tiszadorogma" in cell for cell in row_data):
                     target_data = row_data
                 if any("Tiszapalkonya" in cell for cell in row_data):
                     tiszapalkonya_data = row_data
-                
+                if any("Kisköre alsó" in cell for cell in row_data) and any("Tisza" == cell for cell in row_data):
+                    kiskore_also_data = row_data
+
         if not target_data:
             print("Nem található 'Tiszadorogma' a weboldalon lévő táblázatban.")
             return
 
-        # Tiszapalkonya reggeli hozam (7. index) és vízhőmérséklet (8. index) adatainak beillesztése
+        def _has_value(row_list, index):
+            return bool(row_list and len(row_list) > index and row_list[index].strip() not in ("", "//", "-"))
+
+        # Reggeli hozam (7. index) és vízhőmérséklet (8. index):
+        # elsődlegesen Tiszapalkonya, ha ott '//' vagy üres, akkor tartalékként a tiszai Kisköre alsó
         for idx in (7, 8):
-            if tiszapalkonya_data and len(tiszapalkonya_data) > idx and len(target_data) > idx:
-                target_data[idx] = tiszapalkonya_data[idx]
+            if len(target_data) > idx:
+                if _has_value(tiszapalkonya_data, idx):
+                    target_data[idx] = tiszapalkonya_data[idx]
+                elif _has_value(kiskore_also_data, idx):
+                    target_data[idx] = kiskore_also_data[idx]
 
         # 4. Adatok mentése CSV fájlba
         script_dir = os.path.dirname(os.path.abspath(__file__))
