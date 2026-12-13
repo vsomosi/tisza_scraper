@@ -22,9 +22,27 @@ def fetch_tiszadorogma_data():
         # 2. HTML tartalom feldolgozása
         soup = BeautifulSoup(response.text, 'html.parser')
         
-        # Észlelés dátumának kinyerése az oldalszövegből (pl. 2023. 10. 25.)
-        date_match = re.search(r'(20\d{2}\.\s*\d{1,2}\.\s*\d{1,2}\.)', soup.get_text())
-        observation_date = date_match.group(1).strip() if date_match else datetime.now().strftime("%Y.%m.%d.")
+        # Észlelés dátumának kinyerése az oldalszövegből (pl. "2026. december 13." vagy "2023. 10. 25.")
+        months_hu = {
+            "január": 1, "február": 2, "március": 3, "április": 4,
+            "május": 5, "június": 6, "július": 7, "augusztus": 8,
+            "szeptember": 9, "október": 10, "november": 11, "december": 12,
+        }
+        page_text = soup.get_text()
+        hu_date_match = re.search(
+            r'(20\d{2})\.\s*(' + '|'.join(months_hu.keys()) + r')\s*(\d{1,2})\.',
+            page_text,
+            re.IGNORECASE,
+        )
+        num_date_match = re.search(r'(20\d{2})\.\s*(\d{1,2})\.\s*(\d{1,2})\.', page_text)
+        if hu_date_match:
+            y, m_name, d = hu_date_match.groups()
+            observation_date = f"{int(y)}.{months_hu[m_name.lower()]:02d}.{int(d):02d}."
+        elif num_date_match:
+            y, m, d = num_date_match.groups()
+            observation_date = f"{int(y)}.{int(m):02d}.{int(d):02d}."
+        else:
+            observation_date = datetime.now().strftime("%Y.%m.%d.")
 
         # 3. Keresés a táblázat soraiban ('tr' tagek)
         rows = soup.find_all('tr')
@@ -32,6 +50,7 @@ def fetch_tiszadorogma_data():
         target_data = []
         tiszapalkonya_data = []
         kiskore_also_data = []
+        tiszakeszi_data = []
 
         for row in rows:
             # Kinyerjük a sorban lévő cellákat ('td' vagy 'th')
@@ -39,11 +58,13 @@ def fetch_tiszadorogma_data():
             row_data = [cell.get_text(strip=True) for cell in cells]
 
             if row_data:
-                # Kikeressük Tiszadorogma, Tiszapalkonya és a tiszai Kisköre alsó sorát
+                # Kikeressük Tiszadorogma, Tiszapalkonya, Tiszakeszi és a tiszai Kisköre alsó sorát
                 if any("Tiszadorogma" in cell for cell in row_data):
                     target_data = row_data
                 if any("Tiszapalkonya" in cell for cell in row_data):
                     tiszapalkonya_data = row_data
+                if any("Tiszakeszi" == cell for cell in row_data):
+                    tiszakeszi_data = row_data
                 if any("Kisköre alsó" in cell for cell in row_data) and any("Tisza" == cell for cell in row_data):
                     kiskore_also_data = row_data
 
@@ -54,14 +75,19 @@ def fetch_tiszadorogma_data():
         def _has_value(row_list, index):
             return bool(row_list and len(row_list) > index and row_list[index].strip() not in ("", "//", "-"))
 
-        # Reggeli hozam (7. index) és vízhőmérséklet (8. index):
-        # elsődlegesen Tiszapalkonya, ha ott '//' vagy üres, akkor tartalékként a tiszai Kisköre alsó
-        for idx in (7, 8):
+        # Reggeli hozam (7), vízhőmérséklet (8): Tiszapalkonya -> Kisköre alsó
+        # Reggeli jégállapot (9): Tiszapalkonya -> Tiszakeszi
+        fallbacks = {
+            7: (tiszapalkonya_data, kiskore_also_data),
+            8: (tiszapalkonya_data, kiskore_also_data),
+            9: (tiszapalkonya_data, tiszakeszi_data),
+        }
+        for idx, sources in fallbacks.items():
             if len(target_data) > idx:
-                if _has_value(tiszapalkonya_data, idx):
-                    target_data[idx] = tiszapalkonya_data[idx]
-                elif _has_value(kiskore_also_data, idx):
-                    target_data[idx] = kiskore_also_data[idx]
+                for src in sources:
+                    if _has_value(src, idx):
+                        target_data[idx] = src[idx]
+                        break
 
         # 4. Adatok mentése CSV fájlba
         script_dir = os.path.dirname(os.path.abspath(__file__))
